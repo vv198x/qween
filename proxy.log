@@ -1,0 +1,10 @@
+nohup: ignoring input
+2025/08/17 23:21:29 Starting OpenAI proxy server on port 7772
+2025/08/17 23:21:29 OpenAI Base URL: https://foundation-models.api.cloud.ru/v1
+2025/08/17 23:21:29 Default model: Qwen/Qwen3-Coder-480B-A35B-Instruct
+2025/08/17 23:21:29 Health check available at: http://localhost:7772/health
+2025/08/17 23:21:38 Received request: GET /v1/models
+2025/08/17 23:21:38 Request completed: GET /v1/models -> 200
+2025/08/17 23:21:38 Received request: POST /v1/chat/completions
+2025/08/17 23:21:38 Model mapping: gpt-4 -> Qwen/Qwen3-Coder-480B-A35B-Instruct
+2025/08/17 23:21:38 Request completed: POST /v1/chat/completions -> 200

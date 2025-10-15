@@ -1,0 +1,44 @@
+version: '3.8'
+
+services:
+  openai-proxy:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: qween-openai-proxy
+    ports:
+      - "7772:7772"
+    environment:
+      # Основной API
+      - OPENAI_BASE_URL=https://foundation-models.api.cloud.ru/v1
+      # Любая модель заменяется на Qwen
+      - DEFAULT_MODEL=Qwen/Qwen3-Coder-480B-A35B-Instruct
+      # Порт для прокси
+      - PORT=7772
+      # Включить логирование
+      - ENABLE_LOGGING=true
+      # Таймаут запросов (секунды)
+      - REQUEST_TIMEOUT=30
+      # Переменные для nginx-proxy
+      - VIRTUAL_HOST=api.averis-prime.ru
+      - LETSENCRYPT_HOST=api.averis-prime.ru
+      - LETSENCRYPT_EMAIL=admin@averis-prime.ru
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:7772/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    volumes:
+      # Логи прокси
+      - ./logs:/var/log
+    networks:
+      - proxy-network
+      - nginx-proxy_proxy-tier
+
+networks:
+  proxy-network:
+    driver: bridge
+  nginx-proxy_proxy-tier:
+    external: true 

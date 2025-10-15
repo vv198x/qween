@@ -1,0 +1,20 @@
+
+FROM alpine:latest
+
+# Устанавливаем необходимые пакеты
+RUN apk --no-cache add ca-certificates wget
+
+# Создаем рабочую директорию
+WORKDIR /app
+
+# Копируем готовый бинарник
+COPY openai-proxy .
+
+# Делаем бинарник исполняемым
+RUN chmod +x openai-proxy
+
+# Открываем порт
+EXPOSE 7772
+
+# Запускаем приложение
+ENTRYPOINT ["./openai-proxy"] 

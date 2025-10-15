@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>WB API SWR Example</title>
+    <style>
+        body { font-family: Arial, sans-serif; margin: 20px; }
+        .container { max-width: 800px; margin: 0 auto; }
+        .status { padding: 10px; margin: 10px 0; border-radius: 4px; }
+        .cache-hit { background-color: #d4edda; color: #155724; }
+        .cache-stale { background-color: #fff3cd; color: #856404; }
+        .cache-miss { background-color: #f8d7da; color: #721c24; }
+        .refresh-true { background-color: #cce7ff; color: #004085; }
+        button { padding: 10px 20px; margin: 5px; font-size: 14px; }
+        pre { background: #f8f9fa; padding: 15px; border-radius: 4px; overflow-x: auto; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>WB API SWR Demo</h1>
+
+        <div>
+            <button onclick="fetchHistory()">Load History (Normal)</button>
+            <button onclick="fetchHistoryRefresh()">Load History (Force Refresh)</button>
+            <button onclick="fastLoadExample()">Fast Load Example</button>
+        </div>
+
+        <div id="status"></div>
+        <div id="result"></div>
+    </div>
+
+    <script>
+        const API_BASE = '';  // Ваш прокси URL
+        const API_TOKEN = 'YOUR_WB_API_TOKEN';  // Замените на реальный токен
+
+        let lastRefreshTime = 0;
+        const REFRESH_THROTTLE = 25000; // 25 секунд между refresh запросами
+
+        function showStatus(message, className = '') {
+            const statusDiv = document.getElementById('status');
+            statusDiv.innerHTML = `<div class="status ${className}">${message}</div>`;
+        }
+
+        function showResult(data, headers) {
+            const resultDiv = document.getElementById('result');
+            let headerInfo = '';
+
+            if (headers) {
+                const cacheStatus = headers.get('X-Cache') || 'UNKNOWN';
+                const cacheTime = headers.get('X-Cache-Time') || 'N/A';
+                const refreshStarted = headers.get('X-Refresh-Started') === 'true';
+
+                headerInfo = `
+                    <strong>Cache Status:</strong> ${cacheStatus}<br>
+                    <strong>Cache Time:</strong> ${cacheTime}<br>
+                    <strong>Refresh Started:</strong> ${refreshStarted ? 'Yes' : 'No'}
+                `;
+            }
+
+            resultDiv.innerHTML = `
+                <h3>Response Headers:</h3>
+                <div class="status">${headerInfo}</div>
+                <h3>Response Data:</h3>
+                <pre>${JSON.stringify(data, null, 2)}</pre>
+            `;
+        }
+
+        async function fetchHistory(refresh = false) {
+            try {
+                showStatus('Loading...', 'cache-miss');
+
+                // Проверяем throttling для refresh запросов
+                if (refresh) {
+                    const now = Date.now();
+                    if (now - lastRefreshTime < REFRESH_THROTTLE) {
+                        showStatus(`Refresh throttled. Wait ${Math.ceil((REFRESH_THROTTLE - (now - lastRefreshTime)) / 1000)}s`, 'cache-stale');
+                        return;
+                    }
+                    lastRefreshTime = now;
+                }
+
+                const url = `${API_BASE}/advert/list/history${refresh ? '?refresh=1' : ''}`;
+                const startTime = performance.now();
+
+                const response = await fetch(url, {
+                    headers: {
+                        'Authorization': API_TOKEN,
+                        'Content-Type': 'application/json'
+                    }
+                });
+
+                const loadTime = Math.round(performance.now() - startTime);
+                const cacheStatus = response.headers.get('X-Cache') || 'UNKNOWN';
+                const refreshStarted = response.headers.get('X-Refresh-Started') === 'true';
+
+                let statusClass = '';
+                switch (cacheStatus) {
+                    case 'HIT': statusClass = 'cache-hit'; break;
+                    case 'STALE': statusClass = 'cache-stale'; break;
+                    case 'MISS': statusClass = 'cache-miss'; break;
+                }
+
+                showStatus(
+                    `✅ Loaded in ${loadTime}ms | Cache: ${cacheStatus} | Refresh: ${refreshStarted ? 'Yes' : 'No'}`,
+                    statusClass
+                );
+
+                const data = await response.json();
+                showResult(data, response.headers);
+
+            } catch (error) {
+                showStatus(`❌ Error: ${error.message}`, 'cache-miss');
+            }
+        }
+
+        function fetchHistoryRefresh() {
+            fetchHistory(true);
+        }
+
+        async function fastLoadExample() {
+            showStatus('🚀 Fast Load Example: First request (should be instant if cached)', 'cache-hit');
+
+            // 1) Первый запрос - получаем кэш мгновенно
+            await fetchHistory(false);
+
+            // 2) Небольшая задержка и refresh запрос в фоне
+            setTimeout(async () => {
+                showStatus('🔄 Background refresh request...', 'refresh-true');
+                await fetchHistory(true);
+
+                // 3) Через несколько секунд проверяем обновлённые данные
+                setTimeout(async () => {
+                    showStatus('📝 Checking for updated data...', 'cache-hit');
+                    await fetchHistory(false);
+                }, 3000);
+
+            }, 500);
+        }
+    </script>
+</body>
+</html>

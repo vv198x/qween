@@ -1,0 +1,37 @@
+# Git
+.git
+.gitignore
+
+# Logs
+*.log
+logs/
+proxy.log
+
+# Build artifacts
+openai-proxy
+*.exe
+*.dll
+*.so
+*.dylib
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Docker
+Dockerfile
+docker-compose.yml
+.dockerignore
+
+# Documentation
+README.md
+CURSOR_SETUP.md
+
+# Scripts
+start-proxy.sh 
