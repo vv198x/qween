@@ -7,6 +7,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -14,7 +15,6 @@ import (
 	"golang.org/x/sync/singleflight"
 	"golang.org/x/time/rate"
 )
-
 
 // WBProxy структура прокси для Wildberries API
 type WBProxy struct {
@@ -122,7 +122,11 @@ func (p *WBProxy) HandleWBRequest(w http.ResponseWriter, r *http.Request) {
 				_, _, _ = p.sf.Do(key, func() (any, error) {
 					ctx, cancel := context.WithTimeout(context.Background(), time.Duration(p.config.RequestTimeout)*time.Second)
 					defer cancel()
-					return nil, p.fetchAndCacheWith(ctx, domain, newPath, query, authHeader, r.Method, r.Header, savedBody)
+					q := query
+					if p.config.WBConfig.FullstatsFragmented && p.config.WBConfig.FullstatsRefreshLastNDays > 0 && strings.Contains(newPath, "/adv/v3/fullstats") {
+						q = limitQueryToRecentDays(query, p.config.WBConfig.FullstatsRefreshLastNDays)
+					}
+					return nil, p.fetchAndCacheWith(ctx, domain, newPath, q, authHeader, r.Method, r.Header, savedBody)
 				})
 			}()
 		} else {
@@ -143,6 +147,41 @@ func (p *WBProxy) HandleWBRequest(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Кэша нет → работаем синхронно (первое получение)
+	// Попробуем собрать из фрагментов для fullstats, если включено
+	if p.config.WBConfig.FullstatsPreferAssembly && r.Method == "GET" && strings.Contains(newPath, "/adv/v3/fullstats") {
+		if assembled, okAsm, daysExpected, perAdvDays := p.cache.AssembleFullstatsFromFragments(authHeader, query); okAsm {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("X-Cache", "ASSEMBLED")
+			w.Header().Set("X-Refresh-Started", "false")
+			w.Header().Set("X-Cache-Time", time.Now().Format(time.RFC3339))
+			// X-Cache-Completeness: суммарно полученных дней / ожидаемых
+			totalDays := 0
+			for _, n := range perAdvDays {
+				totalDays += n
+			}
+			if daysExpected > 0 && len(perAdvDays) > 0 {
+				w.Header().Set("X-Cache-Completeness", fmt.Sprintf("%d/%d days", totalDays, daysExpected*len(perAdvDays)))
+			}
+
+			// Запишем также в основной кэш для ускорения последующих обращений
+			hs := map[string][]string{"Content-Type": {"application/json"}}
+			p.cache.Set(domain, newPath, query, authHeader, savedBody, assembled, http.StatusOK, hs)
+
+			w.WriteHeader(http.StatusOK)
+			w.Write(assembled)
+			if p.config.EnableLogging {
+				for advID, got := range perAdvDays {
+					if daysExpected > 0 && got != daysExpected {
+						log.Printf("[WARN] Incomplete fragments for advertId=%d: got %d, expected %d", advID, got, daysExpected)
+					}
+				}
+				log.Printf("WB API served assembled fullstats from fragments: %s%s", domain, newPath)
+			}
+			return
+		}
+	}
+
+	// Кэша нет → работаем синхронно (первое получение)
 	if err := p.fetchAndCacheWith(r.Context(), domain, newPath, query, authHeader, r.Method, r.Header, savedBody); err != nil {
 		// Если ничего нет в кэше → отдать пустой ответ вместо 504
 		empty := []byte(`{"status":"empty","data":[]}`)
@@ -158,7 +197,11 @@ func (p *WBProxy) HandleWBRequest(w http.ResponseWriter, r *http.Request) {
 					ctx, cancel := context.WithTimeout(context.Background(),
 						time.Duration(p.config.RequestTimeout)*time.Second)
 					defer cancel()
-					return nil, p.fetchAndCacheWith(ctx, domain, newPath, query,
+					q := query
+					if p.config.WBConfig.FullstatsFragmented && p.config.WBConfig.FullstatsRefreshLastNDays > 0 && strings.Contains(newPath, "/adv/v3/fullstats") {
+						q = limitQueryToRecentDays(query, p.config.WBConfig.FullstatsRefreshLastNDays)
+					}
+					return nil, p.fetchAndCacheWith(ctx, domain, newPath, q,
 						authHeader, r.Method, r.Header, savedBody)
 				})
 		}()
@@ -249,6 +292,22 @@ func (p *WBProxy) resolveDomain(path string) (string, string, error) {
 	return "", "", fmt.Errorf("unknown WB API path: %s", path)
 }
 
+// limitQueryToRecentDays модифицирует dateFrom/dateTo в query на последние N дней
+func limitQueryToRecentDays(raw string, lastNDays int) string {
+	if lastNDays <= 0 {
+		return raw
+	}
+	vals, err := url.ParseQuery(raw)
+	if err != nil {
+		return raw
+	}
+	end := time.Now().UTC()
+	start := end.AddDate(0, 0, -lastNDays+1)
+	vals.Set("dateFrom", start.Format("2006-01-02"))
+	vals.Set("dateTo", end.Format("2006-01-02"))
+	return vals.Encode()
+}
+
 // fetchAndCacheWith выполняет запрос к WB API без зависимости от originalReq.Body
 func (p *WBProxy) fetchAndCacheWith(
 	ctx context.Context,
@@ -333,7 +392,6 @@ func (p *WBProxy) fetchAndCacheWith(
 			continue
 		}
 
-
 		respBody, err := io.ReadAll(resp.Body)
 		resp.Body.Close()
 		if err != nil {
@@ -343,7 +401,6 @@ func (p *WBProxy) fetchAndCacheWith(
 			}
 			continue
 		}
-
 
 		// Проверяем на rate limit ошибки
 		if resp.StatusCode == 429 || resp.StatusCode == 503 {
@@ -361,6 +418,11 @@ func (p *WBProxy) fetchAndCacheWith(
 				hs[k] = vs
 			}
 			p.cache.Set(domain, path, query, authHeader, body, respBody, resp.StatusCode, hs)
+
+			// Если это fullstats и фрагментация включена — разложим ответ на фрагменты
+			if p.config.WBConfig.FullstatsFragmented && method == "GET" && strings.Contains(path, "/adv/v3/fullstats") {
+				p.cache.StoreFullstatsFragments(authHeader, respBody)
+			}
 			if p.config.EnableLogging && isHistory {
 				log.Printf("[DEBUG] history cached successfully")
 			}
@@ -465,7 +527,6 @@ func (p *WBProxy) fetchAndCache(domain, path, query, authHeader string, original
 	return lastErr
 }
 
-
 // startCacheCleaner запускает горутину для очистки кэша
 func (p *WBProxy) startCacheCleaner() {
 	go func() {
@@ -473,13 +534,17 @@ func (p *WBProxy) startCacheCleaner() {
 		ticker := time.NewTicker(clearInterval)
 		defer ticker.Stop()
 
-		for {
-			select {
-			case <-ticker.C:
-				oldSize := p.cache.Size()
-				p.cache.Clear()
-				if p.config.EnableLogging {
-					log.Printf("WB cache cleared, removed %d entries", oldSize)
+		for range ticker.C {
+			oldSize := p.cache.Size()
+			p.cache.Clear()
+			if p.config.EnableLogging {
+				log.Printf("WB cache cleared, removed %d entries", oldSize)
+			}
+			// Параллельно прунить старые фрагменты (retention)
+			if p.config.WBConfig.FullstatsFragmented && p.config.WBConfig.FullstatsFragmentRetentionDays > 0 {
+				removed := p.cache.PruneOldFragments(p.config.WBConfig.FullstatsFragmentRetentionDays)
+				if p.config.EnableLogging && removed > 0 {
+					log.Printf("WB fragment cache pruned, removed %d fragments older than %d days", removed, p.config.WBConfig.FullstatsFragmentRetentionDays)
 				}
 			}
 		}

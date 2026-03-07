@@ -13,7 +13,7 @@ type Config struct {
 	ModelMapping   map[string]string
 	DefaultModel   string
 	EnableLogging  bool
-	RequestTimeout int // в секундах
+	RequestTimeout int    // в секундах
 	JWTSecret      string // Секретный ключ для JWT валидации
 
 	// WB API настройки
@@ -22,18 +22,22 @@ type Config struct {
 
 // WBAPIConfig настройки для Wildberries API
 type WBAPIConfig struct {
-	Enabled          bool
-	CacheTTL         int  // TTL кэша в часах
-	CacheClearHours  int  // Интервал очистки кэша в часах
-	RetryAttempts    int  // Количество попыток при ошибках
-	RetryDelay       int  // Задержка между попытками в секундах
+	Enabled         bool
+	CacheTTL        int // TTL кэша в часах
+	CacheClearHours int // Интервал очистки кэша в часах
+	RetryAttempts   int // Количество попыток при ошибках
+	RetryDelay      int // Задержка между попытками в секундах
 
 	// Маппинг доменов
 	DomainMapping map[string]string
 
-    // Управление фрагментацией fullstats
-    FullstatsFragmented     bool // Разбивать кэш fullstats на фрагменты по дню и кампании
-    FullstatsPreferAssembly bool // Пытаться собирать ответ из фрагментов при обработке запроса
+	// Управление фрагментацией fullstats
+	FullstatsFragmented     bool // Разбивать кэш fullstats на фрагменты по дню и кампании
+	FullstatsPreferAssembly bool // Пытаться собирать ответ из фрагментов при обработке запроса
+
+	// Хранить фрагменты за последние N дней и обновлять только последние M дней
+	FullstatsFragmentRetentionDays int // по умолчанию 7
+	FullstatsRefreshLastNDays      int // по умолчанию 2
 }
 
 // LoadConfig загружает конфигурацию из переменных окружения
@@ -67,10 +71,12 @@ func loadWBConfig() *WBAPIConfig {
 		RetryDelay:      30, // 30 секунд
 		DomainMapping: map[string]string{
 			"seller-analytics": "seller-analytics-api.wildberries.ru",
-			"advert":          "advert-api.wildberries.ru",
+			"advert":           "advert-api.wildberries.ru",
 		},
-        FullstatsFragmented:     getEnv("WB_FULLSTATS_FRAGMENTED", "true") == "true",
-        FullstatsPreferAssembly: getEnv("WB_FULLSTATS_PREFER_ASSEMBLY", "true") == "true",
+		FullstatsFragmented:            getEnv("WB_FULLSTATS_FRAGMENTED", "true") == "true",
+		FullstatsPreferAssembly:        getEnv("WB_FULLSTATS_PREFER_ASSEMBLY", "true") == "true",
+		FullstatsFragmentRetentionDays: 7,
+		FullstatsRefreshLastNDays:      2,
 	}
 
 	return wbConfig
